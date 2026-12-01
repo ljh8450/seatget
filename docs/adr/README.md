@@ -4,3 +4,4 @@
 
 - [0001 초기 기술 스택](0001-initial-stack.md)
 - [0002 회차 CRUD의 레이어와 임시 저장소](0002-showtime-crud-layers.md)
+- [0003 백엔드 빌드 도구를 Gradle로 전환](0003-gradle-wrapper.md)
