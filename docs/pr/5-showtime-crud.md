@@ -14,7 +14,7 @@
 첫 번째 PowerShell에서 `backend` 디렉터리로 이동해 빌드와 테스트를 실행하고 서버를 시작합니다.
 
 ```powershell
-.\gradlew.bat build
+.\gradlew.bat clean build
 java -jar .\build\libs\seatget-api-0.0.1-SNAPSHOT.jar --spring.profiles.active=local-showtime
 ```
 
@@ -55,7 +55,7 @@ curl.exe -i $list
 - 삭제한 회차를 다시 조회하면 `404 SHOWTIME_NOT_FOUND`가 반환되고 목록은 빈 배열을 반환했습니다. 존재하지 않는 날짜에는 `400 INVALID_REQUEST`가 반환됐습니다. 두 오류의 Content-Type은 `application/problem+json`이었습니다.
 - 기본 프로필에서 헬스 체크가 `200`을 반환했고, 회차 목록 경로는 `404`를 반환했습니다.
 
-아래 이미지는 최초 로컬 검증에서 캡처한 응답입니다. Gradle로 빌드한 JAR에서도 같은 HTTP 흐름을 재검증했습니다.
+아래 이미지는 2026년 12월 8일 Gradle로 빌드한 JAR를 실행해 캡처한 실제 HTTP 응답입니다.
 
 ![실행 중인 SeatGet 회차 CRUD API의 실제 HTTP 응답](assets/5-showtime-crud.png)
 
