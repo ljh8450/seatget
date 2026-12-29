@@ -4,8 +4,9 @@
 
 | 구분 | 범위와 근거 |
 | --- | --- |
-| 로컬에서 실행 가능 | [PR #8](https://github.com/seatget-team/seatget/pull/8)의 `local-showtime` 프로필에서 [회차 CRUD](#회차-crud)만 제공합니다. 메모리 데이터는 재시작하면 사라집니다. |
-| 첫 시연 제안 | [PR #7의 ERD](https://github.com/suminn01/seatget/blob/086094117af383b75b52b584f25ce369a67d49f3/docs/erd.md)와 [상태 모델](https://github.com/suminn01/seatget/blob/086094117af383b75b52b584f25ce369a67d49f3/docs/state-model.md)을 기준으로 [데이터 준비](#시연-데이터-준비)와 [예매 흐름](#첫-시연-api)을 정의합니다. [도메인 설계 #6](https://github.com/seatget-team/seatget/issues/6)과 함께 검토할 초안입니다. |
+| 메모리 회차 | [PR #8](https://github.com/seatget-team/seatget/pull/8)의 `local-showtime` 프로필에서 [회차 CRUD](#회차-crud)를 제공합니다. 메모리 데이터는 재시작하면 사라집니다. |
+| MySQL 좌석 | [PR #10](https://github.com/seatget-team/seatget/pull/10)의 `local-mysql` 프로필에서 [물리 좌석 CRUD](#물리-좌석-crud)와 회차별 좌석 조회를 제공합니다. MySQL 회차 CRUD는 후속 구현입니다. |
+| 첫 시연 | [ERD](erd.md)와 [좌석 상태 모델](state-model.md)을 기준으로 [데이터 준비](#시연-데이터-준비)와 [예매 흐름](#첫-시연-api)을 정의합니다. 예매 요청자를 구분하는 방법은 [도메인 설계 #6](https://github.com/seatget-team/seatget/issues/6)에서 정합니다. |
 
 ## 설계 원칙
 
@@ -47,7 +48,7 @@
 | `PUT /showtimes/{showtimeId}` | 회차 ID와 등록 본문 | `200` 같은 ID의 수정된 회차 | `400 INVALID_REQUEST`, `404 SHOWTIME_NOT_FOUND` |
 | `DELETE /showtimes/{showtimeId}` | 회차 ID | `204` | `404 SHOWTIME_NOT_FOUND` |
 
-**현재 로컬 요청** · `POST /api/v1/showtimes`와 `PUT /api/v1/showtimes/{showtimeId}`는 아래 다섯 문자열을 받습니다. 빈 값과 공백만 있는 값은 거절합니다. `startsAt`에는 `Z` 또는 UTC 오프셋이 필요합니다.
+**메모리 회차 요청** · `local-showtime`의 `POST /api/v1/showtimes`와 `PUT /api/v1/showtimes/{showtimeId}`는 아래 다섯 문자열을 받습니다. 빈 값과 공백만 있는 값은 거절합니다. `startsAt`에는 `Z` 또는 UTC 오프셋이 필요합니다.
 
 ```json
 {
@@ -59,7 +60,7 @@
 }
 ```
 
-**로컬 등록 응답 예시** · `201 Created`. `Location: /api/v1/showtimes/550e8400-e29b-41d4-a716-446655440000`. 상세 조회와 수정에도 같은 형태를 사용합니다. 실제 요청에서는 발급받은 ID를 사용합니다.
+**메모리 회차 등록 응답 예시** · `201 Created`. `Location: /api/v1/showtimes/550e8400-e29b-41d4-a716-446655440000`. 상세 조회와 수정에도 같은 형태를 사용합니다. 실제 요청에서는 발급받은 ID를 사용합니다.
 
 ```json
 {
@@ -72,13 +73,13 @@
 }
 ```
 
-**MySQL 전환 제안** · 영화와 상영관을 미리 등록하고, 회차를 만들 때 해당 상영관의 물리 좌석마다 회차별 좌석을 `AVAILABLE`로 생성합니다. 등록·수정은 아래 네 필드를 받고 영화 제목, 극장명, 상영관명은 참조 데이터에서 읽습니다. `price`는 0 이상의 원 단위 정수입니다.
+**MySQL 회차 요청** · [리뷰에서 합의한 등록 필드](https://github.com/seatget-team/seatget/pull/9#issuecomment-8172203352)는 `movieId`, `auditoriumId`, `startsAt`, `price`입니다. 전체 수정도 같은 네 필드를 받습니다. 서버는 `movieId`로 영화 제목을 조회하고 `auditoriumId`로 상영관명과 소속 극장명을 조회합니다.
 
 ```json
 {"movieId":"7","auditoriumId":"2","startsAt":"2030-06-10T10:00:00+09:00","price":12000}
 ```
 
-등록·상세·수정 응답에는 `auditoriumId`와 `price`를 포함합니다. 예매용 회차 목록은 기존 필드를 유지합니다.
+영화와 상영관은 미리 등록합니다. 회차를 만들 때 해당 상영관의 물리 좌석마다 회차별 좌석을 `AVAILABLE`로 생성합니다. 이 초안에서 `price`는 0 이상의 원 단위 정수입니다. 등록·상세·수정 응답에는 `auditoriumId`와 `price`를 포함합니다. 예매용 회차 목록은 기존 필드를 유지합니다.
 
 ```json
 {"showtimeId":"101","movieId":"7","movieTitle":"Demo Movie","theaterName":"Demo Theater","auditoriumId":"2","auditoriumName":"Hall 1","startsAt":"2030-06-10T01:00:00Z","price":12000}
@@ -86,7 +87,7 @@
 
 ### 물리 좌석 CRUD
 
-상영관 안에서 좌석의 위치를 관리하는 **제안**입니다. 예매 상태는 [회차별 좌석 조회](#첫-시연-api)에서 확인합니다.
+상영관 안에서 좌석의 위치를 관리합니다. 예매 상태는 [회차별 좌석 조회](#첫-시연-api)에서 확인합니다.
 
 | 메서드·경로 | 요청 | 성공 응답 |
 | --- | --- | --- |
@@ -102,7 +103,7 @@
 {"seatId":"11","auditoriumId":"2","row":"A","number":11}
 ```
 
-### MySQL 연동 시 추가할 오류와 보호 규칙 제안
+### MySQL 오류와 수정·삭제 제한
 
 | 조건 | 응답 |
 | --- | --- |
@@ -111,10 +112,13 @@
 | 해당 상영관에 요청한 좌석이 없음 | `404 SEAT_NOT_FOUND` |
 | 같은 상영관과 시작 시각으로 다른 회차 등록·수정 | `409 SHOWTIME_SLOT_CONFLICT` |
 | 같은 상영관에 행과 번호가 같은 다른 좌석 등록·수정 | `409 SEAT_POSITION_CONFLICT` |
-| 회차별 좌석에서 참조하는 물리 좌석 수정·삭제 | `409 SEAT_IN_USE` |
-| 선점 이력이 있는 회차 수정·삭제 | `409 SHOWTIME_IN_USE` |
+| 하나 이상의 회차가 참조하는 물리 좌석에 `PUT` 또는 `DELETE` 요청 | `409 SEAT_IN_USE` |
+| 회차에 속한 좌석 중 하나라도 선점 이력이 있을 때 해당 회차에 `PUT` 또는 `DELETE` 요청 | `409 SHOWTIME_IN_USE` |
 
-새 물리 좌석은 이후 생성하는 회차에 반영합니다. 선점 이력이 없는 회차를 삭제할 때는 회차별 좌석도 함께 삭제하고, 상영관을 바꿀 때는 새 상영관의 좌석으로 다시 구성합니다. 선점과 관리 요청이 겹쳐도 선점 이력이 사라지지 않아야 합니다. 이 정책은 팀 검토가 필요합니다.
+- **물리 좌석**은 `showtime_seat`에서 참조하면 좌석 상태가 `AVAILABLE`이어도 보호합니다. 새 물리 좌석은 이후 생성하는 회차에 반영합니다.
+- **회차**는 [선점 이력](erd.md#seat_hold)을 기준으로 보호합니다. 선점이 만료되거나 반환되어도 이력이 남으므로 수정·삭제 제한은 유지됩니다. 선점과 관리 요청이 겹쳐도 이력을 보존해야 합니다.
+
+**선점 이력이 없는 회차의 배치 처리안** · 회차 삭제 시 회차별 좌석도 함께 삭제합니다. 상영관 변경 시 새 상영관의 좌석으로 다시 구성합니다. 이 두 동작은 추가 검토가 필요합니다.
 
 ## 첫 시연 API
 
@@ -165,7 +169,7 @@
 | `CONFIRMED` | 예약이 확정됐습니다. |
 | `PAYMENT_PENDING` | Mock PG 단계에서만 사용합니다. 결제 확인 중에는 선점 시간이 지나도 선택할 수 없습니다. |
 
-**3. 단일 좌석 선점** · 요청자 A가 `00:00:10.000Z`에 선점을 시작합니다. A와 B는 서버가 서로 다른 주체로 확인한 테스트 요청자입니다.
+**3. 단일 좌석 선점** · 요청자 A가 `00:00:10.000Z`에 선점을 시작합니다. 예시에서는 서버가 A와 B를 서로 다른 요청자로 식별한다고 가정합니다. 식별 정보의 전달 방식은 [#6](https://github.com/seatget-team/seatget/issues/6)에서 정할 예정이므로 요청 예시에서는 생략합니다.
 
 ```http
 POST /api/v1/showtimes/101/holds HTTP/1.1
@@ -265,14 +269,17 @@ Idempotency-Key: demo-hold-01
 
 - **확정 후 취소**는 기획안에 있습니다. 취소 가능 시점, 결제 취소와 좌석 반환 순서, PG 취소 실패 시 재처리 정책을 정한 뒤 API 계약을 작성합니다.
 - **X2·X3, Y2, C1**에서 대기열, 처리율 제한·과부하 응답, 좌석 변경분 조회·SSE·WebSocket, 상영 정보 갱신을 실험합니다. Y2의 기본 폴링은 좌석 조회 API를 3초마다 호출합니다. 별도 경로나 응답 계약이 필요한지는 각 실험에서 결정합니다.
-- **구현 전 합의 항목**은 실험용 예매 주체 전달 방식, MySQL 전환 시 회차와 물리 좌석의 입력·수정·삭제 규칙, Y1의 만료 직전 결제 처리 정책, Mock PG 재조회 간격 및 한도입니다.
+- **추가로 정할 사항**은 [#6의 예매 요청자 식별 방식](https://github.com/seatget-team/seatget/issues/6), 선점 이력이 없는 회차의 상영관 변경·삭제 시 배치 처리, Y1의 만료 직전 결제 처리 정책, Mock PG 재조회 간격 및 한도입니다.
 
 ## 계약 검증 항목
 
 | 시나리오 | 기대 결과 |
 | --- | --- |
 | 물리 좌석 `11`로 회차 `101`과 `102`를 만든 뒤 `101`에서만 선점·확정 | `101`에서 `HELD` → `CONFIRMED`, `102`에서는 계속 `AVAILABLE` |
-| 같은 상영관에 같은 위치의 좌석을 두 번 등록하고, 회차에서 참조 중인 좌석 삭제 시도 | 제안한 응답은 각각 `409 SEAT_POSITION_CONFLICT`, `409 SEAT_IN_USE`. 원래 좌석 유지 |
+| MySQL에 회차를 네 필드로 등록한 뒤 상세 조회 | 등록은 `201`, 조회는 `200`. 영화 제목, 상영관명, 극장명이 참조 데이터와 일치 |
+| 같은 상영관에 같은 위치의 좌석을 두 번 등록 | 두 번째 요청은 `409 SEAT_POSITION_CONFLICT`. 원래 좌석 유지 |
+| 회차에서 `AVAILABLE`로 표시되는 물리 좌석에 각각 `PUT`, `DELETE` 요청 | 둘 다 `409 SEAT_IN_USE`. 좌석 위치와 배치 유지 |
+| 선점이 만료되거나 반환된 뒤 해당 회차에 각각 `PUT`, `DELETE` 요청 | 둘 다 `409 SHOWTIME_IN_USE`. 회차, 좌석 배치, 선점 이력 유지 |
 | X1 같은 좌석에 서로 다른 주체가 동시에 선점 요청 | `201` 한 건, 나머지 `409 SEAT_UNAVAILABLE`. DB에 유효한 선점 한 건 |
 | 선점 응답이 유실되어 같은 키로 재전송 | 동일한 `holdId`와 `expiresAt`. 같은 키로 다른 좌석을 보내면 `409 IDEMPOTENCY_KEY_REUSED` |
 | Y1 선점 만료 처리와 확정 또는 결제 시작이 경합 | 만료 뒤의 첫 확정·결제 접수는 `409 HOLD_EXPIRED`. 결제가 유효 시간에 접수됐다면 만료 처리 이후에도 `PAYMENT_PENDING` 유지 |
