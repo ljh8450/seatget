@@ -6,20 +6,19 @@
 | --- | --- |
 | 메모리 회차 | [PR #8](https://github.com/seatget-team/seatget/pull/8)의 `local-showtime` 프로필에서 [회차 CRUD](#회차-crud)를 제공합니다. 메모리 데이터는 재시작하면 사라집니다. |
 | MySQL 좌석 | [PR #10](https://github.com/seatget-team/seatget/pull/10)의 `local-mysql` 프로필에서 [물리 좌석 CRUD](#물리-좌석-crud)와 회차별 좌석 조회를 제공합니다. MySQL 회차 CRUD는 후속 구현입니다. |
-| 첫 시연 | [ERD](erd.md)와 [좌석 상태 모델](state-model.md)을 기준으로 [데이터 준비](#시연-데이터-준비)와 [예매 흐름](#첫-시연-api)을 정의합니다. 예매 요청자를 구분하는 방법은 [도메인 설계 #6](https://github.com/seatget-team/seatget/issues/6)에서 정합니다. |
+| 첫 시연 | [ERD](erd.md)와 [좌석 상태 모델](state-model.md)을 기준으로 [데이터 준비](#시연-데이터-준비)와 [예매 흐름](#첫-시연-api)을 정의합니다. [요청자 식별](#예매-요청자-식별)에는 실험용 `X-Holder-Id` 헤더를 사용합니다. |
 
 ## 설계 원칙
 
 1. **조회는 현재 상태를 보여 주고, 쓰기 요청은 변경 시점에 가용성을 판단합니다.** 좌석은 `showtimeId`와 `seatId`로 식별합니다. 기본 조회는 MySQL을 기준으로 하고, 좌석 응답에는 `Cache-Control: no-store`를 적용합니다. 빈 좌석으로 조회되었더라도 다른 요청이 먼저 선점했다면 `409 SEAT_UNAVAILABLE`을 반환합니다.
 2. **만료 기준은 좌석 잠금을 얻은 뒤 확인한 DB 시각입니다.** 선점 기본 유효 시간은 5분입니다. 첫 확정 또는 결제 접수는 판정 시각이 `expiresAt`보다 앞서야 성공합니다. 만료 정리와 반환은 대상 선점 ID가 현재 선점과 일치할 때만 좌석에 반영합니다.
-3. **응답이 유실되어도 같은 요청을 안전하게 재전송할 수 있어야 합니다.** 선점과 결제 생성에는 `Idempotency-Key`를 요구합니다. 서버가 식별한 예매 주체와 API 동작을 기준으로 요청 경로·본문을 비교합니다. 접수된 요청과 키 및 요청 내용이 같으면 최초 성공 또는 접수 응답을 재전송합니다. 같은 키에 요청 내용이 다르면 `409 IDEMPOTENCY_KEY_REUSED`입니다. 키와 결과를 도메인 변경과 함께 DB에 저장해 동시 요청과 재시작 후 재전송에도 한 건만 반영합니다.
+3. **응답이 유실되어도 같은 요청을 안전하게 재전송할 수 있어야 합니다.** 선점과 결제 생성에는 `Idempotency-Key`를 요구합니다. 요청자와 API 동작별로 키를 구분합니다. `(holder_id, operation, idempotency_key)` 조합이 같으면 경로와 본문을 비교해 일치할 때 최초 성공 또는 접수 응답을 재전송합니다. 경로나 본문이 다르면 `409 IDEMPOTENCY_KEY_REUSED`입니다. 키와 결과를 도메인 변경과 함께 DB에 저장해 동시 요청과 재시작 후 재전송에도 한 건만 반영합니다.
 4. **결제 접수와 확정을 구분합니다.** 결제 단계에서 예약 확정의 근거는 Mock PG의 승인입니다. 타임아웃이나 응답 유실로 결과를 알 수 없다면 결제는 `PENDING`, 좌석은 `PAYMENT_PENDING`을 유지합니다. 동일 주문이 통지와 재조회 양쪽으로 들어와도 확정은 한 번만 반영합니다.
 5. **공개 계약을 고정하고, 구현 방식은 실험으로 비교합니다.** 잠금이나 만료 처리 방식은 같은 API에서 같은 데이터와 부하로 비교합니다. 기획안의 문제 재현용 기준 구현은 실험 설정에서 실행합니다. 채택한 방식은 [ADR](adr/README.md)에 기록합니다.
 
 ### 공통 규약
 
 - 사용자 API 경로는 `/api/v1`을 기준으로 합니다. JSON 필드명은 `camelCase`, ID는 문자열입니다. `date`는 한국 시간 기준 `YYYY-MM-DD`를 받고, `startsAt`, `expiresAt`, `asOf`는 UTC ISO 8601 형식으로 응답합니다.
-- 선점 생성·반환, 예약 확정, 결제 접수·조회에는 서버가 검증한 실험용 예매 주체가 필요합니다. 주체를 확인할 수 없으면 `401`입니다. 선점 ID로 요청하면 기존 예약이나 결제 결과를 조회하기 전에 소유자를 확인합니다. 타인의 선점과 없는 선점은 모두 `404 HOLD_NOT_FOUND`입니다. 결제 조회도 같은 원칙으로 `404 PAYMENT_NOT_FOUND`를 반환합니다.
 - 본문이 있는 요청과 성공 응답은 `application/json`을 사용합니다. 선점과 결제 생성에는 `Idempotency-Key` 헤더가 필요합니다. 누락되거나 공백이면 `400 INVALID_REQUEST`입니다.
 - `201`은 생성 성공, `202`는 비동기 접수, `204`는 응답 본문 없이 처리 완료, `409`는 현재 상태와의 충돌에 사용합니다. [HTTP 상태 코드](https://www.rfc-editor.org/rfc/rfc9110.html#section-15)
 - 오류 응답은 `application/problem+json`을 사용합니다. 클라이언트는 고정된 `code`로 분기하고, `detail`을 화면에 사용할 수 있습니다. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html#section-3)
@@ -33,6 +32,14 @@
   "detail": "좌석 상태를 새로 조회한 뒤 다른 좌석을 선택해 주세요."
 }
 ```
+
+### 예매 요청자 식별
+
+[도메인 설계 #6](https://github.com/seatget-team/seatget/issues/6)의 [요청 주체 규칙 #12](https://github.com/seatget-team/seatget/pull/12)에 따라 첫 시연에서는 `X-Holder-Id`로 요청자를 구분합니다. 클라이언트가 직접 지정하는 실험용 값이므로 사용자의 신원을 인증하지 않습니다. 예시에서는 `A`와 `B`를 사용하고, 부하 테스트에서는 가상 사용자마다 다른 값을 보냅니다.
+
+- **필수 요청** · 선점 생성·반환, 예약 확정, 결제 접수·조회에 필요합니다. 회차·좌석 조회에는 필요하지 않습니다.
+- **형식** · 앞뒤 공백을 제거한 뒤 1~64자입니다. 헤더가 없거나 공백 제거 후 비어 있으면 `401 HOLDER_REQUIRED`를 반환합니다. 이 초안에서는 64자 초과 시 `400 INVALID_REQUEST`를 제안합니다.
+- **소유자 확인** · 선점 생성 시 앞뒤 공백을 제거한 값을 `seat_hold.holder_id`에 저장하고, 확정 시 같은 값을 `reservation.holder_id`에 기록합니다. 선점 ID로 들어온 요청은 기존 예약이나 결제 결과를 조회하기 전에 헤더 값과 선점 소유자를 비교합니다. 타인의 선점과 없는 선점은 모두 `404 HOLD_NOT_FOUND`, 타인의 결제와 없는 결제는 모두 `404 PAYMENT_NOT_FOUND`입니다.
 
 ## 시연 데이터 준비
 
@@ -126,8 +133,8 @@
 | --- | --- | --- | --- |
 | `GET /api/v1/showtimes` | `date` 필수, `movieId` 선택 | `200` `{ items: [...] }`. 항목은 `showtimeId`, `movieId`, `movieTitle`, `theaterName`, `auditoriumName`, `startsAt`. 결과가 없으면 빈 배열 | `400 INVALID_REQUEST` |
 | `GET /api/v1/showtimes/{showtimeId}/seats` | 회차 ID | `200` `{ showtimeId, asOf, seats: [...] }`. 좌석 항목은 `seatId`, `row`, `number`, `status` | `404 SHOWTIME_NOT_FOUND` |
-| `POST /api/v1/showtimes/{showtimeId}/holds` | `Idempotency-Key`와 `{"seatId":"11"}` | `201` `{ holdId, showtimeId, seatId, expiresAt }`. `Location`은 `/api/v1/holds/{holdId}` | `400 INVALID_REQUEST`, `404 SHOWTIME_NOT_FOUND` 또는 `SEAT_NOT_FOUND`, `409 SEAT_UNAVAILABLE` 또는 `IDEMPOTENCY_KEY_REUSED` |
-| `PUT /api/v1/holds/{holdId}/confirmation` | 선점 ID, 본문 없음 | 첫 확정 `201`, 같은 선점의 확정 재요청 `200`. 두 경우 모두 `{ reservationId, showtimeId, seatId, status: "CONFIRMED" }` | `404 HOLD_NOT_FOUND`, `409 HOLD_EXPIRED` 또는 `HOLD_NOT_CONFIRMABLE` |
+| `POST /api/v1/showtimes/{showtimeId}/holds` | `X-Holder-Id`, `Idempotency-Key`, `{"seatId":"11"}` | `201` `{ holdId, showtimeId, seatId, expiresAt }`. `Location`은 `/api/v1/holds/{holdId}` | `400 INVALID_REQUEST`, `401 HOLDER_REQUIRED`, `404 SHOWTIME_NOT_FOUND` 또는 `SEAT_NOT_FOUND`, `409 SEAT_UNAVAILABLE` 또는 `IDEMPOTENCY_KEY_REUSED` |
+| `PUT /api/v1/holds/{holdId}/confirmation` | `X-Holder-Id`, 선점 ID, 본문 없음 | 첫 확정 `201`, 같은 선점의 확정 재요청 `200`. 두 경우 모두 `{ reservationId, showtimeId, seatId, status: "CONFIRMED" }` | `400 INVALID_REQUEST`, `401 HOLDER_REQUIRED`, `404 HOLD_NOT_FOUND`, `409 HOLD_EXPIRED` 또는 `HOLD_NOT_CONFIRMABLE` |
 
 ### 정상 예매 예시
 
@@ -169,11 +176,12 @@
 | `CONFIRMED` | 예약이 확정됐습니다. |
 | `PAYMENT_PENDING` | Mock PG 단계에서만 사용합니다. 결제 확인 중에는 선점 시간이 지나도 선택할 수 없습니다. |
 
-**3. 단일 좌석 선점** · 요청자 A가 `00:00:10.000Z`에 선점을 시작합니다. 예시에서는 서버가 A와 B를 서로 다른 요청자로 식별한다고 가정합니다. 식별 정보의 전달 방식은 [#6](https://github.com/seatget-team/seatget/issues/6)에서 정할 예정이므로 요청 예시에서는 생략합니다.
+**3. 단일 좌석 선점** · 요청자 A가 `00:00:10.000Z`에 좌석 `11`을 선점합니다. 응답을 받지 못하면 `X-Holder-Id`와 `Idempotency-Key`를 모두 유지해 같은 요청을 다시 보냅니다.
 
 ```http
 POST /api/v1/showtimes/101/holds HTTP/1.1
 Content-Type: application/json
+X-Holder-Id: A
 Idempotency-Key: demo-hold-01
 
 {"seatId":"11"}
@@ -190,10 +198,36 @@ Idempotency-Key: demo-hold-01
 }
 ```
 
-**4. 직접 확정** · A가 만료 전에 `PUT /api/v1/holds/501/confirmation`을 본문 없이 보냅니다. 첫 성공은 `201`, 같은 선점에 대한 A의 재요청은 `200`이며 본문은 같습니다. 다시 좌석을 조회하면 `11`은 `CONFIRMED`입니다. 직접 확정은 첫 시연 프로필에서만 허용하고 결제 단계에서는 승인 처리 경로에서만 확정합니다.
+**4. 직접 확정** · A가 만료 전에 선점할 때와 같은 `X-Holder-Id`로 본문 없이 확정을 요청합니다. 첫 성공은 `201`, 같은 선점에 대한 A의 재요청은 `200`이며 본문은 같습니다. 다시 좌석을 조회하면 `11`은 `CONFIRMED`입니다. 직접 확정은 첫 시연 프로필에서만 허용하고 결제 단계에서는 승인 처리 경로에서만 확정합니다.
+
+```http
+PUT /api/v1/holds/501/confirmation HTTP/1.1
+X-Holder-Id: A
+```
 
 ```json
 {"reservationId":"901","showtimeId":"101","seatId":"11","status":"CONFIRMED"}
+```
+
+### 요청자별 오류 예시
+
+B가 A의 선점 `501`로 확정을 요청하면 확정 전후 모두 `404 HOLD_NOT_FOUND`를 받습니다. A의 예약 ID와 선점 상태는 응답에 포함하지 않습니다.
+
+```http
+PUT /api/v1/holds/501/confirmation HTTP/1.1
+X-Holder-Id: B
+```
+
+같은 요청에서 `X-Holder-Id`를 생략하거나 공백만 보내면 선점 조회 전에 `401`을 반환합니다.
+
+```json
+{
+  "type": "urn:seatget:problem:holder-required",
+  "title": "예매 요청자 정보가 필요합니다",
+  "status": 401,
+  "code": "HOLDER_REQUIRED",
+  "detail": "X-Holder-Id 헤더에 예매 요청자를 지정해 주세요."
+}
 ```
 
 ### 동시 선점과 재전송
@@ -205,6 +239,7 @@ Idempotency-Key: demo-hold-01
 | 빈 좌석 `101/11`에 A와 B가 서로 다른 키로 동시에 선점 요청 | 한 명만 3단계의 `201`을 받습니다. 다른 한 명은 [공통 오류 예시](#공통-규약)의 `409 SEAT_UNAVAILABLE`을 받습니다. 유효한 선점은 한 건입니다. |
 | A의 선점은 커밋됐지만 응답을 받지 못해 3단계 요청을 그대로 재전송 | 최초 `201`과 같은 본문 및 `Location`을 반환합니다. `holdId`는 `501`이고 `expiresAt`은 연장되지 않습니다. 같은 요청이 동시에 도착해도 선점은 한 건입니다. |
 | A가 성공한 키 `demo-hold-01`로 좌석을 `12`로 바꿔 요청 | `409 IDEMPOTENCY_KEY_REUSED`. 새 선점을 만들지 않습니다. |
+| A의 선점이 유효할 때 B가 같은 키 `demo-hold-01`로 같은 좌석 `11`을 요청 | 요청자가 달라 별도 요청으로 처리합니다. B는 `409 SEAT_UNAVAILABLE`을 받고 A의 선점 결과는 받지 않습니다. |
 | B가 선점 충돌로 `409`를 받은 뒤, A의 선점이 만료돼 B가 재시도 | 실패로 롤백된 요청의 키는 남지 않습니다. 해당 좌석이 비어 있으면 B는 새 `holdId`로 `201`을 받습니다. |
 | 새 키로 존재하지 않는 회차의 좌석을 요청 | `404 SHOWTIME_NOT_FOUND`. 회차가 있고 그 회차에 좌석이 없을 때만 `404 SEAT_NOT_FOUND`입니다. |
 
@@ -243,9 +278,9 @@ Idempotency-Key: demo-hold-01
 
 | 메서드·경로 | 요청 | 성공 응답 | 주요 오류 |
 | --- | --- | --- | --- |
-| `DELETE /api/v1/holds/{holdId}` | 선점 ID, 본문 없음 | `204` 선점 반환. 이미 반환되었거나 만료된 본인 선점에도 같은 응답 | `404 HOLD_NOT_FOUND`, `409 HOLD_NOT_RELEASABLE` — 결제 확인 중 또는 확정 상태 |
-| `POST /api/v1/holds/{holdId}/payments` | `Idempotency-Key`, 본문 없음. 결제 금액은 서버가 결정 | `202` `{ paymentId }`. `Location`은 `/api/v1/payments/{paymentId}` | `400 INVALID_REQUEST`, `404 HOLD_NOT_FOUND`, `409 HOLD_EXPIRED`, `HOLD_NOT_PAYABLE`, `PAYMENT_ALREADY_EXISTS` 또는 `IDEMPOTENCY_KEY_REUSED` |
-| `GET /api/v1/payments/{paymentId}` | 결제 ID | `200` `{ paymentId, status, reservationId }`. `reservationId`는 승인 및 예약 확정 시에만 값이 있고, 그 외에는 `null` | `404 PAYMENT_NOT_FOUND` |
+| `DELETE /api/v1/holds/{holdId}` | `X-Holder-Id`, 선점 ID, 본문 없음 | `204` 선점 반환. 이미 반환되었거나 만료된 본인 선점에도 같은 응답 | `400 INVALID_REQUEST`, `401 HOLDER_REQUIRED`, `404 HOLD_NOT_FOUND`, `409 HOLD_NOT_RELEASABLE` — 결제 확인 중 또는 확정 상태 |
+| `POST /api/v1/holds/{holdId}/payments` | `X-Holder-Id`, `Idempotency-Key`, 본문 없음. 결제 금액은 서버가 결정 | `202` `{ paymentId }`. `Location`은 `/api/v1/payments/{paymentId}` | `400 INVALID_REQUEST`, `401 HOLDER_REQUIRED`, `404 HOLD_NOT_FOUND`, `409 HOLD_EXPIRED`, `HOLD_NOT_PAYABLE`, `PAYMENT_ALREADY_EXISTS` 또는 `IDEMPOTENCY_KEY_REUSED` |
+| `GET /api/v1/payments/{paymentId}` | `X-Holder-Id`, 결제 ID | `200` `{ paymentId, status, reservationId }`. `reservationId`는 승인 및 예약 확정 시에만 값이 있고, 그 외에는 `null` | `400 INVALID_REQUEST`, `401 HOLDER_REQUIRED`, `404 PAYMENT_NOT_FOUND` |
 
 결제는 선점 한 건당 한 번 접수합니다. 예를 들어 소유자가 `POST /api/v1/holds/501/payments`를 보내 `202`와 `{"paymentId":"701"}`을 받았다면, 같은 키와 요청에는 같은 `202`와 본문을 반환합니다. 다른 키로 같은 선점에 요청하면 `409 PAYMENT_ALREADY_EXISTS`를 반환하고 오류 본문에 `"paymentId":"701"`을 포함합니다. 이 두 경우를 확인한 뒤에 만료(`HOLD_EXPIRED`)와 그 밖의 상태 충돌(`HOLD_NOT_PAYABLE`)을 구분합니다. 결제 실패가 확정돼 좌석이 반환된 뒤 다시 결제하려면 새로 선점합니다.
 
@@ -269,7 +304,7 @@ Idempotency-Key: demo-hold-01
 
 - **확정 후 취소**는 기획안에 있습니다. 취소 가능 시점, 결제 취소와 좌석 반환 순서, PG 취소 실패 시 재처리 정책을 정한 뒤 API 계약을 작성합니다.
 - **X2·X3, Y2, C1**에서 대기열, 처리율 제한·과부하 응답, 좌석 변경분 조회·SSE·WebSocket, 상영 정보 갱신을 실험합니다. Y2의 기본 폴링은 좌석 조회 API를 3초마다 호출합니다. 별도 경로나 응답 계약이 필요한지는 각 실험에서 결정합니다.
-- **추가로 정할 사항**은 [#6의 예매 요청자 식별 방식](https://github.com/seatget-team/seatget/issues/6), 선점 이력이 없는 회차의 상영관 변경·삭제 시 배치 처리, Y1의 만료 직전 결제 처리 정책, Mock PG 재조회 간격 및 한도입니다.
+- **추가로 정할 사항**은 선점 이력이 없는 회차의 상영관 변경·삭제 시 배치 처리, Y1의 만료 직전 결제 처리 정책, Mock PG 재조회 간격 및 한도입니다.
 
 ## 계약 검증 항목
 
@@ -280,6 +315,8 @@ Idempotency-Key: demo-hold-01
 | 같은 상영관에 같은 위치의 좌석을 두 번 등록 | 두 번째 요청은 `409 SEAT_POSITION_CONFLICT`. 원래 좌석 유지 |
 | 회차에서 `AVAILABLE`로 표시되는 물리 좌석에 각각 `PUT`, `DELETE` 요청 | 둘 다 `409 SEAT_IN_USE`. 좌석 위치와 배치 유지 |
 | 선점이 만료되거나 반환된 뒤 해당 회차에 각각 `PUT`, `DELETE` 요청 | 둘 다 `409 SHOWTIME_IN_USE`. 회차, 좌석 배치, 선점 이력 유지 |
+| `X-Holder-Id` 없이 회차·좌석 조회 후 선점 요청 | 조회는 `200`, 선점은 `401 HOLDER_REQUIRED`. 선점 이력과 좌석 상태 변화 없음 |
+| B가 A의 선점 `501`로 반환·확정·결제 접수를 요청하거나 결제 `701`을 조회 | 선점 ID로 요청하면 `404 HOLD_NOT_FOUND`, 결제 ID로 조회하면 `404 PAYMENT_NOT_FOUND`. A의 데이터 유지 |
 | X1 같은 좌석에 서로 다른 주체가 동시에 선점 요청 | `201` 한 건, 나머지 `409 SEAT_UNAVAILABLE`. DB에 유효한 선점 한 건 |
 | 선점 응답이 유실되어 같은 키로 재전송 | 동일한 `holdId`와 `expiresAt`. 같은 키로 다른 좌석을 보내면 `409 IDEMPOTENCY_KEY_REUSED` |
 | Y1 선점 만료 처리와 확정 또는 결제 시작이 경합 | 만료 뒤의 첫 확정·결제 접수는 `409 HOLD_EXPIRED`. 결제가 유효 시간에 접수됐다면 만료 처리 이후에도 `PAYMENT_PENDING` 유지 |
