@@ -1,6 +1,6 @@
 package io.seatget.api.common;
 
-/** 경로의 공백 제거와 16진수 변환으로 다른 리소스를 가리키지 않도록 10진 양수만 받는다. */
+/** 경로 ID는 선행 0이 없는 10진 양의 정수만 허용한다. */
 public record PathId(long value) {
 
 	public PathId {
@@ -10,8 +10,8 @@ public record PathId(long value) {
 	}
 
 	public static PathId valueOf(String text) {
-		if (!text.matches("[0-9]+")) {
-			throw new IllegalArgumentException("Expected a decimal ID");
+		if (!text.matches("[1-9][0-9]*")) {
+			throw new IllegalArgumentException("Expected a positive decimal ID without leading zeros");
 		}
 		return new PathId(Long.parseLong(text));
 	}

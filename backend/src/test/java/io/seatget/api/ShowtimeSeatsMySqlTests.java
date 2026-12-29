@@ -82,7 +82,7 @@ class ShowtimeSeatsMySqlTests extends MySqlIntegrationTest {
 				.andExpect(header().string("Cache-Control", "no-store"))
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
 				.andExpect(jsonPath("$.code").value("SHOWTIME_NOT_FOUND"));
-		for (String id : new String[]{"0", "invalid", "0x65"}) {
+		for (String id : new String[]{"0", "invalid", "0x65", "0101"}) {
 			mvc.perform(get(PATH, id))
 					.andExpect(status().isBadRequest())
 					.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));

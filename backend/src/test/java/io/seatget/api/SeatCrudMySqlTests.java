@@ -88,10 +88,11 @@ class SeatCrudMySqlTests extends MySqlIntegrationTest {
 	@Test
 	void malformedIdsCannotDeleteAnExistingSeat() throws Exception {
 		jdbc.update("INSERT INTO seat (id, auditorium_id, row_label, seat_number) VALUES (11, 2, 'A', 11)");
-		for (String id : List.of("1%201", "0xB", "+11", "0", "-1", "9223372036854775808")) {
+		for (String id : List.of("1%201", "0xB", "+11", "011", "0", "-1", "9223372036854775808")) {
 			expectProblem(delete(URI.create(SEATS + "/" + id)), 400, "INVALID_REQUEST");
 		}
 		expectProblem(delete("/api/v1/auditoriums/0x2/seats/11"), 400, "INVALID_REQUEST");
+		expectProblem(delete("/api/v1/auditoriums/02/seats/11"), 400, "INVALID_REQUEST");
 		mvc.perform(get(SEATS + "/11")).andExpect(status().isOk()).andExpect(jsonPath("$.row").value("A"));
 	}
 

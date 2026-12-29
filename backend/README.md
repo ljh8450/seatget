@@ -52,4 +52,6 @@ Invoke-RestMethod -Method Delete -Uri $item
 
 중복 위치 등록·수정은 `409 SEAT_POSITION_CONFLICT`, 회차에 배치된 좌석 수정·삭제는 `409 SEAT_IN_USE`입니다. 잘못된 입력은 `400 INVALID_REQUEST`, 존재하지 않는 상영관·좌석·회차는 각각 `404 AUDITORIUM_NOT_FOUND`, `404 SEAT_NOT_FOUND`, `404 SHOWTIME_NOT_FOUND`입니다.
 
-경로 ID는 10진 양의 정수만 받습니다. 행 이름은 앞뒤 공백을 제거한 뒤 유니코드 코드 포인트 기준 1~10자입니다. 좌석 API의 성공·오류 응답에는 `Cache-Control: no-store`를 적용합니다. `500 INCONSISTENT_SEAT_DATA`가 발생하면 [ADR 0004](../docs/adr/0004-mysql-seat-api.md)에 따라 서버 로그에 표시된 회차별 좌석의 상영관, 상태, 만료 시각을 확인하세요.
+상영관·좌석·회차 경로 ID는 선행 0이 없는 10진 양의 정수만 받습니다. 예를 들어 `DELETE /api/v1/auditoriums/2/seats/011`은 `400 INVALID_REQUEST`를 반환하고 11번 좌석을 삭제하지 않습니다.
+
+행 이름은 앞뒤 공백을 제거한 뒤 유니코드 코드 포인트 기준 1~10자입니다. 좌석 API의 성공·오류 응답에는 `Cache-Control: no-store`를 적용합니다. `500 INCONSISTENT_SEAT_DATA`가 발생하면 [ADR 0004](../docs/adr/0004-mysql-seat-api.md)에 따라 서버 로그에 표시된 회차별 좌석의 상영관, 상태, 만료 시각을 확인하세요.
