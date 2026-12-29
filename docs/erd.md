@@ -2,7 +2,7 @@
 
 - 관련 이슈: #4
 - 상태 전이와 불변식: [좌석 상태 모델](state-model.md)
-- 결정 근거: [ADR 0002](adr/0002-showtime-seat-model.md)
+- 결정 근거: [ADR 0005](adr/0005-showtime-seat-model.md)
 
 테이블과 컬럼 이름은 API 명세에서 쓰는 용어(showtime, auditorium, hold)를 따릅니다. DB는 MySQL을 기준으로 합니다. 첫 시연에서는 `payment`를 뺀 나머지 테이블을 사용합니다. 선점 응답이 유실되면 같은 `Idempotency-Key`로 다시 요청하므로 `idempotency_record`도 첫 시연에 포함하고, `payment`만 Mock PG 단계에 대비해 미리 정의해 둡니다.
 
@@ -215,7 +215,7 @@ CREATE TABLE showtime_seat (
 | `(current_hold_id)` | 반환·결제·확정 요청에서 `WHERE current_hold_id = :holdId`로 좌석을 찾을 때 씁니다. |
 | `(status, hold_expires_at)` | 만료 정리 배치가 만료된 `HELD` 좌석을 찾을 때 씁니다. |
 
-`hold_expires_at`은 `seat_hold.expires_at`과 같은 값이지만 일부러 한 번 더 둡니다. 선점을 인수하거나 결제를 시작할 때 "상태 + 만료 시각"을 다른 테이블을 읽지 않고 이 행 하나의 UPDATE로 확인하기 위해서입니다. 두 값은 선점할 때 같은 트랜잭션에서 같은 값으로 저장합니다. ([ADR 0002](adr/0002-showtime-seat-model.md))
+`hold_expires_at`은 `seat_hold.expires_at`과 같은 값이지만 일부러 한 번 더 둡니다. 선점을 인수하거나 결제를 시작할 때 "상태 + 만료 시각"을 다른 테이블을 읽지 않고 이 행 하나의 UPDATE로 확인하기 위해서입니다. 두 값은 선점할 때 같은 트랜잭션에서 같은 값으로 저장합니다. ([ADR 0005](adr/0005-showtime-seat-model.md))
 
 ### seat_hold
 
@@ -248,7 +248,7 @@ CREATE TABLE seat_hold (
 | `(showtime_seat_id, status)` | 좌석별 선점 이력을 조회하고, 인수할 때 이전 선점을 종료하는 데 씁니다. |
 | `(holder_id)` | 소유자를 확인하고 본인 선점을 조회할 때 씁니다. |
 
-`showtime_seat_id`와 `showtime_seat.current_hold_id`에는 **FK 제약을 걸지 않고 인덱스만** 둡니다. InnoDB는 FK를 검사할 때 부모 행에 공유 잠금을 겁니다. 그래서 선점 트랜잭션에서 `seat_hold`를 INSERT한 뒤 같은 `showtime_seat` 행을 UPDATE하면, 동시에 들어온 요청끼리 서로를 기다리는 교착 상태가 생길 수 있습니다. 동시성 실험의 잠금 측정에 FK 잠금이 섞이지 않도록, 이 두 참조는 애플리케이션에서 보장합니다. ([ADR 0002](adr/0002-showtime-seat-model.md))
+`showtime_seat_id`와 `showtime_seat.current_hold_id`에는 **FK 제약을 걸지 않고 인덱스만** 둡니다. InnoDB는 FK를 검사할 때 부모 행에 공유 잠금을 겁니다. 그래서 선점 트랜잭션에서 `seat_hold`를 INSERT한 뒤 같은 `showtime_seat` 행을 UPDATE하면, 동시에 들어온 요청끼리 서로를 기다리는 교착 상태가 생길 수 있습니다. 동시성 실험의 잠금 측정에 FK 잠금이 섞이지 않도록, 이 두 참조는 애플리케이션에서 보장합니다. ([ADR 0005](adr/0005-showtime-seat-model.md))
 
 **유효한 선점**은 `seat_hold.status = 'HELD'`인 행이 아니라 **`showtime_seat.current_hold_id`가 가리키는 행**입니다. 만료된 선점을 배치가 정리하기 전에 다른 요청이 인수하면 `HELD` 이력이 잠깐 두 건이 될 수 있어서, 판단 기준을 좌석 행 하나로 정해 둡니다.
 
